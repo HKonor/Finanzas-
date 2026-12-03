@@ -55,3 +55,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+// Unidad 2: DOM y eventos para campos del familiar.
+document.addEventListener('DOMContentLoaded', () => {
+  const interruptor = document.querySelector('[data-prestamo-toggle]');
+  if (!interruptor) return;
+  const detalles = document.querySelectorAll('[data-prestamo-campo]');
+  const actualizar = () => {
+    detalles.forEach(campo => {
+      const contenedor = campo.closest('.field');
+      if (contenedor) contenedor.hidden = !interruptor.checked;
+      campo.disabled = !interruptor.checked;
+      campo.required = interruptor.checked;
+    });
+  };
+  interruptor.addEventListener('change', actualizar);
+  actualizar();
+});

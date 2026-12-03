@@ -111,7 +111,12 @@ class Presupuesto(models.Model):
     periodo = models.CharField(max_length=12, choices=PERIODOS)
     fecha_inicio = models.DateField()
     fecha_fin = models.DateField()
+    # Conservamos la referencia histórica al ingreso para presupuestos anteriores.
     fuente_ingreso = models.ForeignKey(Movimiento, null=True, blank=True, on_delete=models.PROTECT, related_name='presupuestos_financiados')
+    origen_manual = models.CharField(max_length=150, default='Ingresos propios')
+    prestamo_familiar = models.BooleanField(default=False)
+    familiar_nombre = models.CharField(max_length=150, blank=True)
+    monto_prestado = models.DecimalField(max_digits=14, decimal_places=2, default=CERO, validators=[MinValueValidator(CERO)])
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -137,6 +142,20 @@ class Presupuesto(models.Model):
                         errores['fecha_fin'] = 'Un mes finaliza el día anterior al mismo día del mes siguiente.'
         if self.categoria_id and (self.categoria.tipo != 'GASTO' or self.categoria.usuario_id not in (None, self.usuario_id)):
             errores['categoria'] = 'Selecciona una categoría de gasto propia o global.'
+        if not self.origen_manual.strip():
+            errores['origen_manual'] = 'Escribe de dónde obtendrás el dinero del presupuesto.'
+        if self.prestamo_familiar:
+            if not self.familiar_nombre.strip():
+                errores['familiar_nombre'] = 'Escribe el nombre del familiar que te prestó dinero.'
+            if self.monto_prestado is None or self.monto_prestado <= CERO:
+                errores['monto_prestado'] = 'Escribe el importe positivo que te prestó el familiar.'
+        elif self.familiar_nombre.strip() or (self.monto_prestado or CERO) > CERO:
+            errores['prestamo_familiar'] = 'Activa el préstamo familiar para guardar nombre e importe.'
+        if self.pk:
+            deuda = Deuda.objects.filter(presupuesto_origen_id=self.pk).first()
+            if deuda and (not self.prestamo_familiar or self.familiar_nombre.strip() != deuda.persona
+                          or self.monto_prestado != deuda.importe_original):
+                errores['prestamo_familiar'] = 'Este préstamo ya generó una deuda. Modifícalo desde Deudas.'
         if self.fuente_ingreso_id:
             f = self.fuente_ingreso
             if f.usuario_id != self.usuario_id or f.tipo != 'INGRESO' or (self.fecha_fin and f.fecha > self.fecha_fin):
@@ -232,6 +251,8 @@ class Deuda(models.Model):
     importe_original = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(CENTAVO)])
     fecha_registro = models.DateField(default=timezone.localdate)
     fecha_vencimiento = models.DateField()
+    presupuesto_origen = models.OneToOneField(Presupuesto, null=True, blank=True,
+                                              on_delete=models.SET_NULL, related_name='deuda_familiar')
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -240,6 +261,8 @@ class Deuda(models.Model):
     def clean(self):
         if self.fecha_vencimiento and self.fecha_registro and self.fecha_vencimiento < self.fecha_registro:
             raise ValidationError({'fecha_vencimiento':'No puede vencer antes del registro.'})
+        if self.presupuesto_origen_id and (self.presupuesto_origen.usuario_id != self.usuario_id or self.tipo != 'PAGAR'):
+            raise ValidationError({'presupuesto_origen':'La deuda debe corresponder a un presupuesto del mismo usuario.'})
 
     @property
     def abonado(self):

@@ -11,3 +11,8 @@ body.guest{min-height:100vh;background:radial-gradient(circle at 18% 20%,#e8f0ff
 
 .history{font-size:11px;color:#8391a6;margin:10px 0}.history summary{cursor:pointer;color:#3a6ddd;font-weight:700}.history ul{list-style:disc;padding-left:19px;margin:8px 0}.history li{padding:5px 0}.history li form{display:inline-block;margin-left:8px}
 .pagination{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:17px;margin-top:15px;border-top:1px solid var(--border);color:var(--sub);font-size:12px}.pagination>div{display:flex;gap:8px}@media(max-width:550px){.pagination{flex-wrap:wrap}}
+
+/* Unidad 2: campos familiares y guía del presupuesto. */
+.field[hidden] { display: none !important; }
+.finanza-helper { border-left: 3px solid #6474a4; padding: 0.6rem 0.85rem; background: #f3f5fa; border-radius: 0.4rem; margin-bottom: 1rem; }
+.loan-note { padding: 0.7rem; border-radius: 0.5rem; background: #f7f3ff; margin: 0.55rem 0; }

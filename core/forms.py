@@ -85,34 +85,58 @@ class MovimientoForm(forms.ModelForm):
 
 class PresupuestoForm(forms.ModelForm):
     class Meta:
-        model=Presupuesto
-        fields=('nombre','categoria','monto_limite','periodo','fecha_inicio','fecha_fin','fuente_ingreso')
+        model = Presupuesto
+        fields = ('nombre','categoria','monto_limite','periodo','fecha_inicio','fecha_fin',
+                  'origen_manual','prestamo_familiar','familiar_nombre','monto_prestado')
+        labels = {
+            'origen_manual':'¿De dónde sale el presupuesto? (escríbelo manualmente)',
+            'prestamo_familiar':'Recibí un préstamo de un familiar',
+            'familiar_nombre':'Nombre del familiar que me prestó',
+            'monto_prestado':'Cantidad que me prestó ($)',
+        }
+        widgets = {
+            'origen_manual':forms.TextInput(attrs={'placeholder':'Ej. sueldo, venta, apoyo familiar'}),
+            'familiar_nombre':forms.TextInput(attrs={'placeholder':'Ej. Ana González'}),
+            'monto_prestado':forms.NumberInput(attrs={'step':'0.01','min':'0','placeholder':'0.00'}),
+        }
     def __init__(self,*args,usuario,**kwargs):
-        super().__init__(*args,**kwargs);self.usuario=usuario
+        super().__init__(*args,**kwargs)
+        self.usuario=usuario
         self.fields['categoria'].queryset=Categoria.objects.filter(Q(usuario__isnull=True)|Q(usuario=usuario),tipo='GASTO',activa=True)
         self.fields['categoria'].required=False
         self.fields['categoria'].empty_label='General (todos los gastos)'
-        self.fields['fuente_ingreso'].queryset=Movimiento.objects.filter(usuario=usuario,tipo='INGRESO')
-        self.fields['fuente_ingreso'].required=False
-        self.fields['fuente_ingreso'].empty_label='Sin fuente específica'
+        self.fields['familiar_nombre'].required=False
+        self.fields['monto_prestado'].required=False
+        self.fields['monto_prestado'].help_text = 'Se registra como deuda al superar el límite del presupuesto. No se cuenta automáticamente como ingreso.'
+        self.fields['prestamo_familiar'].widget.attrs['data-prestamo-toggle']=''
+        self.fields['familiar_nombre'].widget.attrs['data-prestamo-campo']=''
+        self.fields['monto_prestado'].widget.attrs['data-prestamo-campo']=''
         decorar(self)
     def clean(self):
         data=super().clean()
         self.instance.usuario=self.usuario
+        if not data.get('prestamo_familiar'):
+            data['familiar_nombre']=''
+            data['monto_prestado']=CERO
+        else:
+            data['familiar_nombre']=(data.get('familiar_nombre') or '').strip()
         for k,v in data.items():
             if hasattr(self.instance,k):setattr(self.instance,k,v)
+        if not self.instance.origen_manual.strip():
+            self.add_error('origen_manual','Escribe una fuente de presupuesto.')
         try:self.instance.clean()
         except ValidationError as exc:
             if hasattr(exc,'message_dict'):
                 for k,err in exc.message_dict.items():
-                    for msg in err:self.add_error(k,msg)
+                    for msg in err:self.add_error(k if k in self.fields else None,msg)
             else:self.add_error(None,exc)
         return data
     def save(self,commit=True):
-        o=super().save(commit=False);o.usuario=self.usuario
+        o=super().save(commit=False)
+        o.usuario=self.usuario
+        if not o.pk:o.fuente_ingreso=None
         if commit:o.save()
         return o
-
 
 class AhorroForm(forms.ModelForm):
     class Meta:
@@ -161,6 +185,14 @@ class DeudaForm(forms.ModelForm):
         t=self.cleaned_data['tipo']
         if self.instance.pk and self.instance.abonos.exists() and t!=self.instance.tipo:raise ValidationError('No puedes cambiar el tipo de una deuda con abonos.')
         return t
+    def clean(self):
+        data=super().clean()
+        if self.instance.pk and self.instance.presupuesto_origen_id:
+            if (data.get('persona')!=self.instance.persona or
+                data.get('importe_original')!=self.instance.importe_original or
+                data.get('tipo')!='PAGAR'):
+                raise ValidationError('La deuda está vinculada a un presupuesto. Su persona, tipo e importe se conservan; registra los pagos mediante abonos.')
+        return data
 
 
 class CategoriaForm(forms.ModelForm):

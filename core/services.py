@@ -36,7 +36,32 @@ def resumen(usuario, desde=None, hasta=None):
             'por_cobrar':sum((d.saldo_pendiente for d in Deuda.objects.filter(usuario=usuario,tipo='COBRAR')), CERO)}
 
 
+def sincronizar_deudas_presupuesto(usuario):
+    """Al exceder un presupuesto con préstamo declarado, crea la deuda una sola vez.
+
+    Ni presupuestar ni crear la deuda equivale a ingresar dinero efectivo en caja.
+    La obligación permanece aunque se corrija posteriormente un gasto ya efectuado.
+    """
+    with transaction.atomic():
+        Usuario.objects.select_for_update().get(pk=usuario.pk)
+        for p in Presupuesto.objects.filter(usuario=usuario,prestamo_familiar=True,monto_prestado__gt=0):
+            if not p.esta_excedido():
+                continue
+            hoy=timezone.localdate()
+            Deuda.objects.get_or_create(
+                presupuesto_origen=p,
+                defaults={
+                    'usuario':usuario, 'persona':p.familiar_nombre.strip(), 'tipo':'PAGAR',
+                    'descripcion':f'Préstamo familiar por exceder el presupuesto «{p.nombre}»',
+                    'importe_original':p.monto_prestado,
+                    'fecha_registro':hoy,
+                    'fecha_vencimiento':max(hoy,p.fecha_fin),
+                }
+            )
+
+
 def actualizar_alertas(usuario):
+    sincronizar_deudas_presupuesto(usuario)
     """Una alerta única por presupuesto y estado; reabre solo al cambiar de estado."""
     for p in Presupuesto.objects.filter(usuario=usuario):
         porcentaje = p.porcentaje_consumido()

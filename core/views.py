@@ -176,7 +176,7 @@ def _formulario(request,titulo,Form,redirecto,instance=None,kwargs=None):
                 actualizar_alertas(request.user)
         messages.success(request,'Información guardada correctamente.')
         return redirect(redirecto)
-    return render(request,'formulario.html',{'titulo':titulo,'form':form,'boton':'Guardar cambios' if instance else 'Crear registro','volver':redirecto})
+    return render(request,'formulario.html',{'titulo':titulo,'form':form,'boton':'Guardar cambios' if instance else 'Crear registro','volver':redirecto,'formulario_presupuesto':Form is PresupuestoForm})
 
 
 def _eliminar(request,obj,redirecto):
@@ -207,7 +207,7 @@ def movimiento_eliminar(request,pk):
 @solo_usuario
 def presupuestos_lista(request):
     actualizar_alertas(request.user)
-    return render(request,'presupuestos.html',{'titulo':'Presupuestos','items':Presupuesto.objects.filter(usuario=request.user).select_related('categoria','fuente_ingreso')})
+    return render(request,'presupuestos.html',{'titulo':'Presupuestos','items':Presupuesto.objects.filter(usuario=request.user).select_related('categoria','fuente_ingreso').prefetch_related('deuda_familiar')})
 @solo_usuario
 def presupuesto_crear(request):return _formulario(request,'Nuevo presupuesto',PresupuestoForm,'presupuestos_lista',kwargs={'usuario':request.user})
 @solo_usuario
@@ -269,14 +269,14 @@ def fijo_eliminar(request,pk):
 def fijo_pagar(request,pk):
     try:pagar_gasto_fijo(pk,request.user)
     except (ValidationError,GastoFijo.DoesNotExist) as e:messages.error(request,str(e))
-    else:messages.success(request,'Pago registrado una sola vez.')
+    else:actualizar_alertas(request.user);messages.success(request,'Pago registrado una sola vez.')
     return redirect('fijos_lista')
 @solo_usuario
 @require_POST
 def fijo_anular(request,pk):
     try:cancelar_pago_fijo(pk,request.user)
     except (ValidationError,GastoFijo.DoesNotExist) as e:messages.error(request,str(e))
-    else:messages.success(request,'Pago anulado y balance actualizado.')
+    else:actualizar_alertas(request.user);messages.success(request,'Pago anulado y balance actualizado.')
     return redirect('fijos_lista')
 @solo_usuario
 def gastos_clasificacion(request,clasificacion):
@@ -361,7 +361,8 @@ def api_presupuestos(request):
     actualizar_alertas(request.user)
     return JsonResponse({'presupuestos':[{'id':p.pk,'nombre':p.nombre,'limite':str(p.monto_limite),
             'gastado':str(p.gasto_actual()),'restante':str(p.monto_restante()),'porcentaje':str(p.porcentaje_consumido()),
-            'excedido':p.esta_excedido()} for p in Presupuesto.objects.filter(usuario=request.user)]})
+            'excedido':p.esta_excedido(), 'familiar':p.familiar_nombre if p.prestamo_familiar else None,
+            'deuda_registrada':Deuda.objects.filter(presupuesto_origen=p).exists()} for p in Presupuesto.objects.filter(usuario=request.user)]})
 
 
 @solo_usuario

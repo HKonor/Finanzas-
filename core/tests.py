@@ -294,7 +294,7 @@ class FinanzaTests(TestCase):
         self.assertEqual(Movimiento.objects.filter(usuario=self.u).count(),1)
         m=Movimiento.objects.get(usuario=self.u)
         r=self.client.post('/presupuestos/nuevo/',{'nombre':'Comida','categoria':self.variable.pk,
-            'monto_limite':'250.00','periodo':'SEMANAL','fecha_inicio':'2026-11-21','fecha_fin':'2026-11-27','fuente_ingreso':m.pk})
+            'monto_limite':'250.00','periodo':'SEMANAL','fecha_inicio':'2026-11-21','fecha_fin':'2026-11-27','origen_manual':'Sueldo mensual'})
         self.assertEqual(r.status_code,302)
         self.assertEqual(Presupuesto.objects.filter(usuario=self.u).count(),1)
 
@@ -367,3 +367,29 @@ class FinanzaTests(TestCase):
     def test_no_hay_panel_admin_nativo_para_saltar_controles(self):
         self.entrar(self.admin)
         self.assertEqual(self.client.get('/django-admin/').status_code,404)
+
+    def test_presupuesto_manual_y_deuda_por_exceso(self):
+        self.entrar()
+        response=self.client.post('/presupuestos/nuevo/',{
+            'nombre':'Despensa','categoria':self.variable.pk,'monto_limite':'100.00',
+            'periodo':'SEMANAL','fecha_inicio':'2026-11-21','fecha_fin':'2026-11-27',
+            'origen_manual':'Apoyo familiar','prestamo_familiar':'on',
+            'familiar_nombre':'Tía Carmen','monto_prestado':'80.00'})
+        self.assertEqual(response.status_code,302)
+        p=Presupuesto.objects.get(usuario=self.u,nombre='Despensa')
+        self.assertFalse(Deuda.objects.filter(presupuesto_origen=p).exists())
+        self.gasto(120)
+        actualizar_alertas(self.u)
+        d=Deuda.objects.get(presupuesto_origen=p)
+        self.assertEqual(d.persona,'Tía Carmen')
+        self.assertEqual(d.importe_original,Decimal('80.00'))
+        actualizar_alertas(self.u)
+        self.assertEqual(Deuda.objects.filter(presupuesto_origen=p).count(),1)
+
+    def test_sin_prestamo_no_hay_deuda(self):
+        p=Presupuesto.objects.create(usuario=self.u,nombre='Servicios',monto_limite=Decimal('50'),
+            periodo='SEMANAL',fecha_inicio=self.hoy,fecha_fin=self.hoy+timedelta(days=6))
+        self.gasto(60)
+        actualizar_alertas(self.u)
+        self.assertTrue(p.esta_excedido())
+        self.assertFalse(Deuda.objects.filter(usuario=self.u).exists())
