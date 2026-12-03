@@ -37,27 +37,46 @@ def resumen(usuario, desde=None, hasta=None):
 
 
 def sincronizar_deudas_presupuesto(usuario):
-    """Al exceder un presupuesto con préstamo declarado, crea la deuda una sola vez.
+    """Refleja en Deudas la diferencia positiva entre gastos y límite.
 
-    Ni presupuestar ni crear la deuda equivale a ingresar dinero efectivo en caja.
-    La obligación permanece aunque se corrija posteriormente un gasto ya efectuado.
+    Un registro por presupuesto; reajustar importes no duplica la deuda.
+    Los abonos previos se conservan y las deudas sin acreedor son de control.
     """
     with transaction.atomic():
         Usuario.objects.select_for_update().get(pk=usuario.pk)
-        for p in Presupuesto.objects.filter(usuario=usuario,prestamo_familiar=True,monto_prestado__gt=0):
-            if not p.esta_excedido():
-                continue
-            hoy=timezone.localdate()
-            Deuda.objects.get_or_create(
-                presupuesto_origen=p,
-                defaults={
-                    'usuario':usuario, 'persona':p.familiar_nombre.strip(), 'tipo':'PAGAR',
-                    'descripcion':f'Préstamo familiar por exceder el presupuesto «{p.nombre}»',
-                    'importe_original':p.monto_prestado,
-                    'fecha_registro':hoy,
-                    'fecha_vencimiento':max(hoy,p.fecha_fin),
-                }
-            )
+        for p in Presupuesto.objects.filter(usuario=usuario):
+            exceso = p.monto_excedido()
+            deuda = Deuda.objects.select_for_update().filter(presupuesto_origen=p).first()
+            if exceso > CERO:
+                persona = (p.familiar_nombre.strip() if p.prestamo_familiar and p.familiar_nombre.strip()
+                           else 'Exceso de presupuesto (sin acreedor)')
+                descripcion = f'Exceso automático del presupuesto «{p.nombre}» (gastos menos límite)'
+                if deuda is None:
+                    hoy = timezone.localdate()
+                    Deuda.objects.create(usuario=usuario, persona=persona, tipo='PAGAR',
+                        descripcion=descripcion, importe_original=exceso,
+                        fecha_registro=hoy, fecha_vencimiento=max(hoy,p.fecha_fin),
+                        presupuesto_origen=p)
+                else:
+                    # Nunca disminuir un importe por debajo de los abonos existentes.
+                    importe = max(exceso, deuda.abonado)
+                    campos = []
+                    for campo,valor in (('importe_original',importe),('persona',persona),
+                                        ('descripcion',descripcion)):
+                        if getattr(deuda,campo) != valor:
+                            setattr(deuda,campo,valor)
+                            campos.append(campo)
+                    if campos:
+                        deuda.save(update_fields=campos)
+            elif deuda:
+                if deuda.abonos.exists():
+                    abonado = deuda.abonado
+                    if deuda.importe_original != abonado:
+                        deuda.importe_original = abonado
+                        deuda.save(update_fields=['importe_original'])
+                else:
+                    # No existe exceso ni pagos: se retira el registro automático.
+                    deuda.delete()
 
 
 def actualizar_alertas(usuario):

@@ -382,7 +382,7 @@ class FinanzaTests(TestCase):
         actualizar_alertas(self.u)
         d=Deuda.objects.get(presupuesto_origen=p)
         self.assertEqual(d.persona,'Tía Carmen')
-        self.assertEqual(d.importe_original,Decimal('80.00'))
+        self.assertEqual(d.importe_original,Decimal('20.00'))
         actualizar_alertas(self.u)
         self.assertEqual(Deuda.objects.filter(presupuesto_origen=p).count(),1)
 
@@ -392,4 +392,61 @@ class FinanzaTests(TestCase):
         self.gasto(60)
         actualizar_alertas(self.u)
         self.assertTrue(p.esta_excedido())
-        self.assertFalse(Deuda.objects.filter(usuario=self.u).exists())
+        d=Deuda.objects.get(usuario=self.u,presupuesto_origen=p)
+        self.assertEqual(d.importe_original,Decimal('10.00'))
+        self.assertIn('sin acreedor',d.persona)
+
+    def test_exceso_preciso_y_actualizacion_no_duplicada(self):
+        self.entrar()
+        p=Presupuesto.objects.create(usuario=self.u,nombre='Transporte',
+            categoria=self.variable,monto_limite=Decimal('1000'),
+            periodo='SEMANAL',fecha_inicio=self.hoy,fecha_fin=self.hoy+timedelta(days=6))
+        m=self.gasto(1250)
+        self.assertEqual(self.client.get('/deudas/').status_code,200)
+        d=Deuda.objects.get(presupuesto_origen=p)
+        self.assertEqual(d.importe_original,Decimal('250.00'))
+        m.importe=Decimal('1300');m.save()
+        actualizar_alertas(self.u)
+        d.refresh_from_db()
+        self.assertEqual(d.importe_original,Decimal('300.00'))
+        self.assertEqual(Deuda.objects.filter(presupuesto_origen=p).count(),1)
+        m.importe=Decimal('1050');m.save()
+        actualizar_alertas(self.u)
+        d.refresh_from_db()
+        self.assertEqual(d.importe_original,Decimal('50.00'))
+        m.delete()
+        actualizar_alertas(self.u)
+        self.assertFalse(Deuda.objects.filter(presupuesto_origen=p).exists())
+
+    def test_abonos_de_exceso_no_desaparecen(self):
+        self.ingreso(1000)
+        p=Presupuesto.objects.create(usuario=self.u,nombre='Comida',
+            categoria=self.variable,monto_limite=Decimal('100'),
+            periodo='SEMANAL',fecha_inicio=self.hoy,fecha_fin=self.hoy+timedelta(days=6))
+        m=self.gasto(150)
+        actualizar_alertas(self.u)
+        d=Deuda.objects.get(presupuesto_origen=p)
+        abonar_deuda(d.pk,self.u,Decimal('30'))
+        m.importe=Decimal('110');m.save()
+        actualizar_alertas(self.u)
+        d.refresh_from_db()
+        self.assertEqual(d.importe_original,Decimal('30'))
+        self.assertEqual(d.saldo_pendiente,Decimal('0'))
+        m.importe=Decimal('150');m.save()
+        actualizar_alertas(self.u)
+        d.refresh_from_db()
+        self.assertEqual(d.importe_original,Decimal('50'))
+        self.assertEqual(d.saldo_pendiente,Decimal('20'))
+
+    def test_exceso_respetando_categoria_y_fecha(self):
+        p=Presupuesto.objects.create(usuario=self.u,nombre='Comida',
+            categoria=self.variable,monto_limite=Decimal('100'),
+            periodo='SEMANAL',fecha_inicio=self.hoy,fecha_fin=self.hoy+timedelta(days=6))
+        self.gasto(200,fecha=date(2026,10,14))
+        self.gasto(200,categoria=self.fijo)
+        self.gasto(200,usuario=self.u2)
+        actualizar_alertas(self.u)
+        self.assertFalse(Deuda.objects.filter(presupuesto_origen=p).exists())
+        self.gasto(115)
+        actualizar_alertas(self.u)
+        self.assertEqual(Deuda.objects.get(presupuesto_origen=p).importe_original,Decimal('15.00'))

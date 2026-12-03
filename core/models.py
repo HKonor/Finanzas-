@@ -151,11 +151,8 @@ class Presupuesto(models.Model):
                 errores['monto_prestado'] = 'Escribe el importe positivo que te prestó el familiar.'
         elif self.familiar_nombre.strip() or (self.monto_prestado or CERO) > CERO:
             errores['prestamo_familiar'] = 'Activa el préstamo familiar para guardar nombre e importe.'
-        if self.pk:
-            deuda = Deuda.objects.filter(presupuesto_origen_id=self.pk).first()
-            if deuda and (not self.prestamo_familiar or self.familiar_nombre.strip() != deuda.persona
-                          or self.monto_prestado != deuda.importe_original):
-                errores['prestamo_familiar'] = 'Este préstamo ya generó una deuda. Modifícalo desde Deudas.'
+        # El importe de la deuda automática depende del exceso y no del préstamo.
+        # Permite corregir el presupuesto sin bloquear los campos familiares.
         if self.fuente_ingreso_id:
             f = self.fuente_ingreso
             if f.usuario_id != self.usuario_id or f.tipo != 'INGRESO' or (self.fecha_fin and f.fecha > self.fecha_fin):
@@ -185,8 +182,11 @@ class Presupuesto(models.Model):
     def porcentaje_consumido(self):
         return ((self.gasto_actual() / self.monto_limite) * 100).quantize(Decimal('0.1')) if self.monto_limite else CERO
 
+    def monto_excedido(self):
+        return max(CERO, self.gasto_actual() - self.monto_limite)
+
     def esta_excedido(self):
-        return self.gasto_actual() > self.monto_limite
+        return self.monto_excedido() > CERO
 
 
 class Ahorro(models.Model):
